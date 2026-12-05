@@ -1,6 +1,8 @@
+import { createHash, randomBytes } from "node:crypto";
+import { Resend } from "resend";
+import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
 import {
-  assertDatabaseConnection,
   createLocalSessionUser,
   getCurrentUser,
   getOrCreateUserByEmail,
@@ -15,10 +17,8 @@ import {
   validateProductionSessionConfig,
 } from "@/lib/auth";
 
-function logStep(step: string, details?: Record<string, unknown>) {
-  if (process.env.NODE_ENV !== "production") {
-    console.info("[rudyo-session]", step, details ?? {});
-  }
+function hashCode(code: string) {
+  return createHash("sha256").update(code).digest("hex");
 }
 
 function jsonError(error: string, status = 500) {
@@ -70,128 +70,61 @@ function createSessionResponse(user: {
 }
 
 export async function handleSessionPost(req: NextRequest) {
-  logStep("route appelee", { path: req.nextUrl.pathname });
-
   try {
-    const authSecret = process.env.AUTH_COOKIE_SECRET?.trim();
-    const databaseUrl = process.env.DATABASE_URL?.trim();
+    const origin = req.headers.get("origin");
+    if (origin && origin !== req.nextUrl.origin) return jsonError("Origine non autorisée.", 403);
     validateProductionSessionConfig();
-    const localSession = isLocalSessionEnabled();
+    requireAuthSecret();
+    const body = await req.json().catch(() => null);
+    const email = normalizeEmail(typeof body?.email === "string" ? body.email : "");
+    const name = sanitizeUserName(typeof body?.name === "string" ? body.name : undefined);
+    if (email.length > 254 || !isValidEmail(email)) return jsonError("Adresse email invalide.", 400);
 
-    logStep("configuration detectee", {
-      authSecretPresent: Boolean(authSecret),
-      authSecretValidLength: (authSecret ?? "").length >= 32,
-      databaseUrlPresent: Boolean(databaseUrl),
-      localSession,
-      useLocalSessionRequested: process.env.USE_LOCAL_SESSION === "true",
-      localSessionIgnoredInProduction:
-        process.env.USE_LOCAL_SESSION === "true" && isProduction(),
-      nodeEnv: process.env.NODE_ENV,
-    });
-
-    try {
-      requireAuthSecret();
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Configuration serveur incomplète : AUTH_COOKIE_SECRET manquant ou invalide.";
-      console.error("[rudyo-session] auth config error", { message });
-      return jsonError(
-        "Configuration serveur incomplète. Veuillez contacter l'administrateur.",
-        500,
-      );
+    if (isLocalSessionEnabled()) {
+      return createSessionResponse(createLocalSessionUser(email, name));
     }
 
-    const body = (await req.json().catch(() => null)) as {
-      email?: string;
-      name?: string;
-    } | null;
-    const email = normalizeEmail(body?.email ?? "");
-    const name = sanitizeUserName(body?.name);
-
-    logStep("payload recu", {
-      email,
-      namePresent: Boolean(name),
-    });
-
-    if (!email) {
-      return jsonError("Veuillez saisir votre adresse email.", 400);
-    }
-
-    if (!isValidEmail(email)) {
-      return jsonError("Adresse email invalide.", 400);
-    }
-
-    if (localSession) {
-      logStep("mode local actif", { email });
-      const user = createLocalSessionUser(email, name);
-      logStep("session locale creee", {
-        email: user.email,
-        creditsRemaining: user.creditsRemaining,
+    validateDatabaseUrl();
+    if (body.code !== undefined) {
+      if (typeof body.code !== "string" || !/^[a-f0-9]{32}$/.test(body.code)) {
+        return jsonError("Code invalide ou expiré.", 401);
+      }
+      const accepted = await prisma.loginChallenge.updateMany({
+        where: { email, digest: hashCode(body.code), used: false, expiresAt: { gt: new Date() } },
+        data: { used: true },
       });
-      const response = createSessionResponse(user);
-      logStep("cookie de session cree", {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: false,
-        maxAgeDays: 30,
-      });
-      return response;
+      if (!accepted.count) return jsonError("Code invalide ou expiré.", 401);
+      return createSessionResponse(await getOrCreateUserByEmail(email, name));
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    const from = process.env.LOGIN_EMAIL_FROM || process.env.RESULT_EMAIL_FROM;
+    if (!apiKey || !from) return jsonError("L’envoi du code de connexion est indisponible.", 503);
+
+    const now = new Date();
+    const code = randomBytes(16).toString("hex");
+    const data = { digest: hashCode(code), used: false, issuedAt: now, expiresAt: new Date(+now + 10 * 60_000) };
+    const updated = await prisma.loginChallenge.updateMany({
+      where: { email, issuedAt: { lte: new Date(+now - 60_000) } },
+      data,
+    });
+    if (!updated.count) {
+      const inserted = await prisma.loginChallenge.createMany({ data: { email, ...data }, skipDuplicates: true });
+      if (!inserted.count) return jsonError("Attendez une minute avant de demander un autre code.", 429);
     }
 
     try {
-      validateDatabaseUrl();
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Configuration serveur incomplète : DATABASE_URL manquant ou invalide.";
-      console.error("[rudyo-session] database config error", { message });
-      return jsonError(
-        "Configuration serveur incomplète. Veuillez contacter l'administrateur.",
-        500,
-      );
+      const delivery = await new Resend(apiKey).emails.send({
+        from, to: email, subject: "Votre code de connexion Rudyo",
+        text: `Code de connexion Rudyo : ${code}\nValable 10 minutes et utilisable une seule fois.`,
+      });
+      if (delivery.error) throw new Error("Email provider rejected the request");
+    } catch {
+      await prisma.loginChallenge.deleteMany({ where: { email, digest: data.digest } });
+      return jsonError("Impossible d’envoyer le code de connexion. Réessayez.", 502);
     }
-
-    logStep("connexion base de donnees");
-    await assertDatabaseConnection();
-
-    logStep("creation ou recuperation utilisateur", { email });
-    const user = await getOrCreateUserByEmail(email, name);
-    logStep("utilisateur pret", {
-      id: user.id,
-      email: user.email,
-      creditsRemaining: user.creditsRemaining,
-    });
-
-    const response = createSessionResponse(user);
-    logStep("cookie de session cree", {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: isProduction(),
-      maxAgeDays: 30,
-    });
-    return response;
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Erreur serveur inconnue.";
-    console.error("[rudyo-session] erreur serveur", {
-      message,
-      name: error instanceof Error ? error.name : "UnknownError",
-    });
-
-    if (
-      message.toLowerCase().includes("database") ||
-      message.toLowerCase().includes("prisma") ||
-      message.toLowerCase().includes("connect")
-    ) {
-      return jsonError(
-        "Impossible de créer votre compte pour le moment. Réessayez plus tard.",
-        500,
-      );
-    }
-
+    return NextResponse.json({ success: true, verificationRequired: true }, { status: 202 });
+  } catch {
     return jsonError("Impossible de créer votre session. Réessayez.", 500);
   }
 }

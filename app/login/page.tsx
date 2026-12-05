@@ -18,7 +18,8 @@ type LoginSuccess = {
 };
 
 type SessionResponse =
-  | (LoginSuccess & { success: true; authenticated?: boolean })
+  | (LoginSuccess & { success: true; authenticated?: boolean; verificationRequired?: false })
+  | { success: true; verificationRequired: true }
   | { success: false; authenticated?: boolean; error?: string };
 
 function isValidEmail(email: string) {
@@ -64,6 +65,8 @@ function getFriendlyError(error?: string) {
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
+  const [verificationRequired, setVerificationRequired] = useState(false);
+  const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -86,7 +89,7 @@ export default function LoginPage() {
         }
 
         const json = await readSessionResponse(response);
-        if (active && json.success) {
+        if (active && json.success && !json.verificationRequired) {
           setSuccess({ user: json.user, credits: json.credits });
         }
       } finally {
@@ -131,12 +134,18 @@ export default function LoginPage() {
         body: JSON.stringify({
           email: normalizedEmail,
           name: normalizedName || undefined,
+          code: verificationRequired ? code.trim().toLowerCase() : undefined,
         }),
       });
       const json = await readSessionResponse(response);
 
       if (!response.ok || !json.success) {
         setError(getFriendlyError(!json.success ? json.error : undefined));
+        return;
+      }
+
+      if (json.verificationRequired) {
+        setVerificationRequired(true);
         return;
       }
 
@@ -248,6 +257,7 @@ export default function LoginPage() {
                 Email
                 <input
                   type="email"
+                  readOnly={verificationRequired}
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   className="mt-2 w-full rounded-2xl border border-slate-700 bg-slate-900 p-4 text-white outline-none transition focus:border-cyan-300"
@@ -270,6 +280,21 @@ export default function LoginPage() {
                 />
               </label>
 
+              {verificationRequired && (
+                <div className="space-y-3">
+                  <label className="block text-sm font-semibold text-slate-200">
+                    Code reçu par e-mail
+                    <input type="text" autoComplete="one-time-code" value={code}
+                      onChange={(event) => setCode(event.target.value)} required
+                      className="mt-2 w-full rounded-2xl border border-slate-700 bg-slate-900 p-4 text-white" />
+                  </label>
+                  <button type="button" disabled={loading} className="text-sm text-cyan-200 underline"
+                    onClick={() => { setVerificationRequired(false); setCode(""); setError(""); }}>
+                    Modifier l’adresse ou demander un nouveau code
+                  </button>
+                </div>
+              )}
+
               {error ? (
                 <div
                   className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-100"
@@ -287,16 +312,8 @@ export default function LoginPage() {
               >
                 {loading || checkingSession
                   ? "Connexion en cours..."
-                  : "Accéder au Studio IA"}
+                  : verificationRequired ? "Vérifier le code" : "Envoyer un code"}
               </button>
-
-              <div className="rounded-2xl border border-violet-300/20 bg-violet-300/10 p-4 text-sm leading-6 text-slate-300">
-                <p>Version bêta : connexion simplifiée par email.</p>
-                <p className="mt-2">
-                  Pour la version commerciale, une authentification renforcée
-                  sera ajoutée : lien magique, Google Login ou mot de passe.
-                </p>
-              </div>
             </form>
           )}
         </div>

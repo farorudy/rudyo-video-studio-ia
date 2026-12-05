@@ -6,7 +6,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type SendResultEmailBody = {
-  to?: string;
   videoUrl?: string;
   title?: string;
 };
@@ -29,14 +28,22 @@ function appUrl(req: NextRequest) {
   return configured.startsWith("http") ? configured : `https://${configured}`;
 }
 
-function isAllowedVideoUrl(value: string, req: NextRequest) {
+function resolveVideoUrl(value: string, req: NextRequest, userId: string) {
   try {
-    const parsed = new URL(value, req.nextUrl.origin);
-    const appOrigin = new URL(appUrl(req)).origin;
-    return parsed.origin === appOrigin || parsed.protocol === "data:";
+    const origin = new URL(appUrl(req)).origin;
+    const url = new URL(value, origin);
+    if (url.username || url.password) return null;
+    if (url.origin === origin && url.pathname === "/api/generated-video") return url.href;
+    const storeId = process.env.BLOB_READ_WRITE_TOKEN?.split("_")[3]?.toLowerCase();
+    const prefix = process.env.CLOUD_STORAGE_PREFIX?.trim() || "rudyo-video-studio";
+    if (
+      storeId && url.origin === `https://${storeId}.public.blob.vercel-storage.com`
+      && decodeURIComponent(url.pathname).startsWith(`/${prefix}/export/${userId}/`)
+    ) return url.href;
   } catch {
-    return false;
+    return null;
   }
+  return null;
 }
 
 export async function POST(req: NextRequest) {
@@ -53,8 +60,8 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as SendResultEmailBody;
-    const to = normalizeEmail(body.to || user.email);
-    const videoUrl = body.videoUrl?.trim();
+    const to = normalizeEmail(user.email);
+    const sourceVideoUrl = body.videoUrl?.trim();
     const title = body.title?.trim() || "Video Rudyo";
 
     if (!isValidEmail(to)) {
@@ -64,14 +71,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!videoUrl) {
+    if (!sourceVideoUrl) {
       return NextResponse.json(
         { success: false, error: "Lien video manquant." },
         { status: 400 },
       );
     }
 
-    if (!isAllowedVideoUrl(videoUrl, req)) {
+    const videoUrl = resolveVideoUrl(sourceVideoUrl, req, user.id);
+    if (!videoUrl) {
       return NextResponse.json(
         { success: false, error: "Lien video non autorise." },
         { status: 400 },
@@ -120,6 +128,10 @@ export async function POST(req: NextRequest) {
       `,
       text: `Votre video Rudyo est prete: ${videoUrl}\nApplication: ${baseUrl}`,
     });
+
+    if (result.error) {
+      return NextResponse.json({ success: false, error: "Le service de messagerie a refusé l’envoi." }, { status: 502 });
+    }
 
     return NextResponse.json({
       success: true,

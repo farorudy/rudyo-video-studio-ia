@@ -80,10 +80,7 @@ const sampleShots = [
 ];
 
 export default function HomePage() {
-  const [email, setEmail] = useState("rudy.faro@gmail.com");
-  const [name, setName] = useState("FARO MIRVAL");
   const [user, setUser] = useState<RudyoUser | null>(null);
-  const [loginLoading, setLoginLoading] = useState(false);
   const [selectedType, setSelectedType] = useState<VideoType>("clip_musical");
   const [project, setProject] = useState(initialProject);
   const [storyboard, setStoryboard] = useState<StoryboardResult | null>(null);
@@ -138,40 +135,6 @@ export default function HomePage() {
       active = false;
     };
   }, []);
-
-  async function handleLogin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    setLoginLoading(true);
-
-    try {
-      const response = await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, name }),
-      });
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        throw new Error(data.error ?? "Connexion impossible.");
-      }
-
-      setUser({
-        id: data.user.id,
-        email: data.user.email,
-        name: data.user.name,
-        credits: data.credits,
-      });
-    } catch (loginError) {
-      setError(
-        loginError instanceof Error
-          ? loginError.message
-          : "Connexion impossible.",
-      );
-    } finally {
-      setLoginLoading(false);
-    }
-  }
 
   async function handleGenerate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -260,7 +223,6 @@ export default function HomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          to: "rudy.faro@gmail.com",
           title: storyboard.titre,
           videoUrl: finalVideoUrl,
         }),
@@ -456,40 +418,11 @@ export default function HomePage() {
               </div>
             </div>
 
-            <form onSubmit={handleLogin} className="mt-5 space-y-4">
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">Email</span>
-                <input
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  type="email"
-                  className="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-emerald-300"
-                  placeholder="rudy.faro@gmail.com"
-                  required
-                />
-              </label>
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">Nom</span>
-                <input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  className="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-emerald-300"
-                  placeholder="FARO MIRVAL"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={loginLoading}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 py-3 font-black text-slate-950 transition hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-70"
-              >
-                {loginLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Play className="h-4 w-4" />
-                )}
+            {!user && (
+              <Link href="/login" className="mt-5 inline-flex rounded-lg bg-emerald-300 px-4 py-3 font-black text-slate-950">
                 Se connecter
-              </button>
-            </form>
+              </Link>
+            )}
 
             {user ? (
               <div className="mt-5 rounded-lg border border-emerald-300/30 bg-emerald-300/10 p-4">

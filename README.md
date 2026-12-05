@@ -95,3 +95,11 @@ L'analyse audio locale utilise aussi `ffprobe` (inclus avec FFmpeg).
 # rudyo-video-studio-ia
 # rudyo-video-studio-
 # rudyo-video-studio-ia
+
+### Connexion par code envoyé par e-mail
+
+En production, appliquez la migration Prisma qui crée `LoginChallenge` avant
+le déploiement. Configurez `RESEND_API_KEY` et un expéditeur vérifié dans
+`LOGIN_EMAIL_FROM` (ou `RESULT_EMAIL_FROM`). Les sessions existantes sont
+invalidées à la mise en service. Les utilisateurs se reconnectent avec leur
+adresse et le code valable dix minutes reçu par e-mail.

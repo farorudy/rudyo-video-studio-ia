@@ -1,3 +1,4 @@
+import { parseVideoDuration } from "@/lib/video-duration";
 import { execFile } from "child_process";
 import { promises as fs } from "fs";
 import os from "os";
@@ -25,7 +26,7 @@ export const dynamic = "force-dynamic";
 const execFileAsync = promisify(execFile);
 const ffmpegPath = ffmpegInstaller.path;
 const ffprobePath = ffprobeInstaller.path;
-const MIN_VIDEO_BYTES = 100 * 1024;
+const MIN_VIDEO_BYTES = 1024;
 
 type CreateVideoBody = {
   storyboard?: StoryboardResult;
@@ -53,11 +54,11 @@ function sanitizeFileName(value: string) {
     .slice(0, 60);
 }
 
-function normalizeText(value?: string | null) {
-  return (value || "")
-    .normalize("NFC")
-    .replace(/\s+/g, " ")
-    .trim();
+function videoDimensions(format: unknown) {
+  const ratio = typeof format === "string" ? format.match(/^\s*(9:16|1:1|16:9)\b/)?.[1] : undefined;
+  if (ratio === "9:16") return { width: 1080, height: 1920 };
+  if (ratio === "1:1") return { width: 1080, height: 1080 };
+  return { width: SLIDE_WIDTH, height: SLIDE_HEIGHT };
 }
 
 async function renderStoryboardSlide(
@@ -69,15 +70,6 @@ async function renderStoryboardSlide(
   const fileName = `plan-${String(index + 1).padStart(2, "0")}.png`;
   const outputPath = path.join(tmpDir, fileName);
   return renderStoryboardSlidePng(plan, index, project, outputPath);
-}
-
-function parseDurationSeconds(value: string | undefined, fallback: number) {
-  const match = normalizeText(value).match(/(\d+(?:[.,]\d+)?)/);
-  if (!match) {
-    return fallback;
-  }
-
-  return Math.max(3, Number(match[1].replace(",", ".")));
 }
 
 async function createPlanImages(
@@ -108,10 +100,12 @@ async function createPlanImages(
 
   for (const [index, plan] of plans.entries()) {
     imagePaths.push(await renderStoryboardSlide(plan, index, storyboard, tmpDir));
-    durations.push(parseDurationSeconds(plan.duree, index === 0 ? 8 : 10));
+    durations.push(parseVideoDuration(plan.duree) ?? (index === 0 ? 8 : 10));
   }
 
-  return { imagePaths, durations };
+  const total = durations.reduce((sum, duration) => sum + duration, 0);
+  const requested = parseVideoDuration(storyboard.duree_totale) ?? total;
+  return { imagePaths, durations: durations.map((duration) => duration / total * requested) };
 }
 
 async function writeImageConcatList(
@@ -168,14 +162,14 @@ async function inspectVideo(outputPath: string): Promise<VideoQuality> {
   };
 }
 
-async function assertVideoQuality(outputPath: string, size: number) {
+async function assertVideoQuality(outputPath: string, size: number, dimensions: { width: number; height: number }) {
   const quality = await inspectVideo(outputPath);
 
   if (
     size <= MIN_VIDEO_BYTES ||
     quality.duration <= 0 ||
-    quality.width !== SLIDE_WIDTH ||
-    quality.height !== SLIDE_HEIGHT
+    quality.width !== dimensions.width ||
+    quality.height !== dimensions.height
   ) {
     throw new Error(
       "Le rendu ne contient pas de contenu pédagogique exploitable.",
@@ -224,6 +218,7 @@ export async function POST(req: NextRequest) {
     const listPath = path.join(exportDir, "list.txt");
     const outputPath = path.join(exportDir, `${slug}-generated.mp4`);
     const { imagePaths, durations } = await createPlanImages(storyboard, slidesDir);
+    const dimensions = videoDimensions(storyboard.format);
     const totalDuration = durations.reduce((sum, duration) => sum + duration, 0);
 
     await writeImageConcatList(imagePaths, durations, listPath);
@@ -248,7 +243,9 @@ export async function POST(req: NextRequest) {
       "-vsync",
       "vfr",
       "-vf",
-      "fps=25,format=yuv420p",
+      `fps=25,scale=${dimensions.width}:-2,pad=${dimensions.width}:${dimensions.height}:(ow-iw)/2:(oh-ih)/2:color=0x020617,setsar=1,format=yuv420p`,
+      "-t",
+      totalDuration.toFixed(3),
       "-pix_fmt",
       "yuv420p",
       "-c:v",
@@ -260,7 +257,7 @@ export async function POST(req: NextRequest) {
     );
 
     if (hasAudio) {
-      ffmpegArgs.push("-t", String(totalDuration), "-c:a", "aac", "-shortest");
+      ffmpegArgs.push("-c:a", "aac", "-shortest");
     }
 
     ffmpegArgs.push(outputPath);
@@ -271,7 +268,7 @@ export async function POST(req: NextRequest) {
     });
 
     const stats = await fs.stat(outputPath);
-    const quality = await assertVideoQuality(outputPath, stats.size);
+    const quality = await assertVideoQuality(outputPath, stats.size, dimensions);
     const outputBuffer = await fs.readFile(outputPath);
     const imageRefs: string[] = [];
 

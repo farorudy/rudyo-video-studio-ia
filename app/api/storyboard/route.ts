@@ -1,3 +1,4 @@
+import { parseVideoDuration } from "@/lib/video-duration";
 import OpenAI from "openai";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
@@ -87,6 +88,7 @@ function createMockStoryboard(body: Partial<StoryboardRequest>): StoryboardResul
     "Un clip musical romantique au bord de mer, entre pluie, soleil et espoir.",
   );
   const planCount = getPlanCount(body.nombrePlans);
+  const secondsPerPlan = (parseVideoDuration(duree) ?? 30) / planCount;
 
   const prompts = [
     "Premium AI music video scene, opening intro synced to the first instrumental bars, modern Caribbean cinematic style, Guadeloupe beach after rain, wet sand reflections, soft sunrise, one consistent lead artist facing the ocean, slow dolly-in, realistic skin, natural wind, emotional zouk romance, clean 9:16 composition, high-end music video lighting, no text, no logo.",
@@ -106,7 +108,7 @@ function createMockStoryboard(body: Partial<StoryboardRequest>): StoryboardResul
           : index === planCount - 1
             ? "Outro emotionnelle et signature du clip"
             : `Sequence musicale ${index + 1}`,
-      duree: `${Math.max(3, Math.round(30 / planCount))} secondes`,
+      duree: `${Number(secondsPerPlan.toFixed(3))} secondes`,
       description:
         index === 0
           ? `Ouverture du clip: ${description}`
@@ -392,7 +394,12 @@ export async function POST(req: NextRequest) {
       throw new Error("AI_EMPTY_RESPONSE");
     }
 
-    const result = validateStoryboard(parseAiJson(text));
+    const generated = validateStoryboard(parseAiJson(text));
+    const result = {
+      ...generated,
+      format: sanitize(validBody.format, generated.format),
+      duree_totale: sanitize(validBody.duree, generated.duree_totale),
+    };
     await confirmCreditUsage(reservation);
 
     return NextResponse.json({

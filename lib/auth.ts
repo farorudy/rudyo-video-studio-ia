@@ -13,6 +13,7 @@ type SessionPayload = {
   name?: string;
   local?: boolean;
   issuedAt: number;
+  verified?: boolean;
 };
 
 const COOKIE_NAME = "rudyo_session";
@@ -186,7 +187,7 @@ export async function getCurrentUser(
   }
 
   const payload = decodePayload(cookie);
-  if (!payload || !payload.userId) {
+  if (!payload?.userId || !payload.verified) {
     return null;
   }
 
@@ -195,6 +196,7 @@ export async function getCurrentUser(
   }
 
   if (payload.local) {
+    if (!isLocalSessionEnabled()) return null;
     const credits = getInitialCredits();
     return {
       id: payload.userId,
@@ -227,6 +229,7 @@ export function signSessionCookie(
     email: options?.email,
     name: options?.name ?? undefined,
     local: options?.local,
+    verified: true,
     issuedAt: Date.now(),
   };
   return encodePayload(payload);

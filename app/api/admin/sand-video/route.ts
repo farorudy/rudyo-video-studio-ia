@@ -35,10 +35,32 @@ async function handle(request: Request) {
     if (!prompt || Array.from(prompt).length > 15_000 || !["16:9", "9:16"].includes(aspectRatio)) {
       return json(400, { error: "Vérifiez le prompt et le format vidéo." });
     }
+    const duration = input.duration ?? 5;
+    if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
+      return json(400, { error: "Choisissez une durée de 4 à 30 secondes." });
+    }
+
+    const parts: object[] = [{ type: "text", text: prompt }];
+    const reference = input.referenceVideo;
+    if (reference !== undefined && reference !== "") {
+      if (typeof reference !== "string" || reference.length > 8192) {
+        return json(400, { error: "Référence vidéo invalide." });
+      }
+      const value = reference.trim();
+      const url = URL.canParse(value) ? new URL(value) : null;
+      if (/^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= BigInt("9223372036854775807")) {
+        parts.push({ type: "reference_video", video: { assetId: value } });
+      } else if (url?.protocol === "https:" && !url.username && !url.password && !url.hash) {
+        parts.push({ type: "reference_video", video: { url: value } });
+      } else {
+        return json(400, { error: "Indiquez un lien HTTPS direct ou un identifiant vidéo Sand AI." });
+      }
+    }
+
     body = JSON.stringify({
       model: process.env.SAND_VIDEO_MODEL?.trim() || "magi-2",
-      parts: [{ type: "text", text: prompt }],
-      duration: 5,
+      parts,
+      duration,
       aspectRatio,
       generateAudio: false,
     });

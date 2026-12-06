@@ -103,5 +103,8 @@ Dans Vercel, configurez `SAND_API_KEY` avec une clé de l’organisation Sand AI
 Ces valeurs sont réservées au serveur. `SAND_VIDEO_MODEL` permet de choisir un
 modèle activé pour l’organisation, avec `magi-2` par défaut.
 
-La page `/admin/sand-video` permet de créer un plan de cinq secondes, de vérifier
-son statut par identifiant et d’ouvrir le lien vidéo fourni par Sand AI.
+La page `/admin/sand-video` permet de créer un plan de 4 à 30 secondes, de vérifier
+son statut par identifiant et d’ouvrir le lien vidéo fourni par Sand AI. Pour modifier
+une vidéo existante, indiquez un lien HTTPS de téléchargement direct (signé si
+nécessaire) ou l’identifiant d’un fichier vidéo déjà téléversé dans votre organisation
+Sand AI. Pour conserver la bande-son originale, réassociez-la à la vidéo au montage.

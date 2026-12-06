@@ -5,6 +5,8 @@ import { useState, type FormEvent } from "react";
 export default function SandVideoPage() {
   const [token, setToken] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [duration, setDuration] = useState("5");
+  const [referenceVideo, setReferenceVideo] = useState("");
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [generationId, setGenerationId] = useState("");
   const [status, setStatus] = useState("");
@@ -21,7 +23,7 @@ export default function SandVideoPage() {
       const response = await fetch(create ? endpoint : `${endpoint}?id=${encodeURIComponent(generationId.trim())}`, {
         method: create ? "POST" : "GET",
         headers: { Authorization: `Bearer ${token.trim()}`, "Content-Type": "application/json" },
-        body: create ? JSON.stringify({ prompt, aspectRatio }) : undefined,
+        body: create ? JSON.stringify({ prompt, aspectRatio, duration: Number(duration), referenceVideo: referenceVideo.trim() }) : undefined,
         cache: "no-store",
       });
       const result = await response.json();
@@ -48,13 +50,20 @@ export default function SandVideoPage() {
     <main className="min-h-screen bg-slate-950 px-5 py-16 text-slate-100">
       <section className="mx-auto max-w-xl space-y-5">
         <h1 className="text-3xl font-bold">Génération vidéo Sand AI</h1>
-        <p>Créez un plan de 5 secondes à partir d’un prompt. Sand AI facture la génération.</p>
+        <p>Créez un plan à partir d’un prompt ou modifiez une vidéo de référence. Sand AI facture la génération.</p>
         <form className="space-y-4" onSubmit={generate}>
           <label className="block">Jeton administrateur
             <input className={field} type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} required />
           </label>
           <label className="block">Description du plan
             <textarea className={field} rows={5} value={prompt} maxLength={15000} onChange={(event) => setPrompt(event.target.value)} required />
+          </label>
+          <label className="block">Vidéo de référence (facultative)
+            <input className={field} value={referenceVideo} onChange={(event) => setReferenceVideo(event.target.value)} placeholder="Lien HTTPS direct ou identifiant Sand AI" maxLength={8192} />
+            <span className="text-sm text-slate-300">MP4 ou MOV, de 2 à 30 secondes.</span>
+          </label>
+          <label className="block">Durée de sortie en secondes
+            <input className={field} type="number" min={4} max={30} step={1} required value={duration} onChange={(event) => setDuration(event.target.value)} />
           </label>
           <label className="block">Format
             <select className={field} value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value)}>
